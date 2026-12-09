@@ -75,6 +75,18 @@ def _peel_fast(chunk: bytes, w: int, n: int, start: int, nxt: int, target: int) 
                     prev = cur + 1
                     if cur - w < 16:
                         break
+        elif step == w:
+            # Fast vertical downward run while left & right are walls/sentinels and next cell is '.'
+            while cur + w < n and chunk[cur + w] == 46 and (cur == 0 or chunk[cur - 1] in (35, 10)) and chunk[cur + 1] in (35, 10):
+                prev = cur
+                cur += w
+                d += 1
+        elif step == -w:
+            # Fast vertical upward run while left & right are walls/sentinels and next cell is '.'
+            while cur >= w and chunk[cur - w] == 46 and (cur == 0 or chunk[cur - 1] in (35, 10)) and chunk[cur + 1] in (35, 10):
+                prev = cur
+                cur -= w
+                d += 1
 
         nxt = -1
         cnt = 0
@@ -100,37 +112,18 @@ def _peel_fast(chunk: bytes, w: int, n: int, start: int, nxt: int, target: int) 
             return cur, d, 0
 
 
-def _try_slotted_rows(
-    chunk: bytes, r: int, c: int, w: int, sr: int, sc: int, er: int, ec: int, trans: bytes
+def _solve_slotted_rows(
+    chunk: bytes, r: int, c: int, w: int, sr: int, sc: int, er: int, ec: int, wall_par: int, trans: bytes
 ) -> int | None:
-    """
-    O(R) exact monotonic DP for horizontal slotted/serpentine mazes where every corridor row
-    between sr and er is 100% open (no walls) and alternating barrier rows have sparse doors.
-    Because every corridor row is fully open, no shortest path ever backtracks vertically.
-    """
-    if r < 8 or c < 15:
-        return None
-    m1 = (r >> 1) & ~1
-    w_even = chunk.count(35, m1 * w, m1 * w + c)
-    w_odd = chunk.count(35, (m1 + 1) * w, (m1 + 1) * w + c)
-    if w_odd * 10 >= c * 8 and w_even == 0:
-        wall_par = 1
-    elif w_even * 10 >= c * 8 and w_odd == 0:
-        wall_par = 0
-    else:
-        return None
-
-    # Normalize direction so sr <= er
+    """O(R) exact monotonic DP for horizontal slotted/serpentine mazes."""
     if sr > er:
         sr, sc, er, ec = er, ec, sr, sc
 
-    # Same row case
     if sr == er:
         if (sr & 1) != wall_par:
             if chunk.find(35, sr * w, sr * w + c) == -1:
                 return abs(sc - ec)
             return None
-        # Both on same barrier row: direct horizontal if no wall between them, else 2 + |sc - ec| via adjacent open row
         lo, hi = (sc, ec) if sc < ec else (ec, sc)
         if chunk.find(35, sr * w + lo, sr * w + hi + 1) == -1:
             return hi - lo
@@ -140,7 +133,6 @@ def _try_slotted_rows(
             return hi - lo + 2
         return None
 
-    # Step S off a barrier row into sr+1, and E off a barrier row into er-1
     extra = 0
     if (sr & 1) == wall_par:
         if chunk.find(35, (sr + 1) * w, (sr + 1) * w + c) != -1:
@@ -154,12 +146,8 @@ def _try_slotted_rows(
         extra += 1
 
     if sr > er:
-        # Adjacent barrier/corridor rows: S and E now swapped by 1 (they were 1 row apart)
-        # Wait: sr <= er originally; if sr was barrier and er = sr + 1 (corridor), only sr += 1 runs -> sr == er.
-        # Only if sr and er were 1 apart and BOTH barrier? Impossible (same parity).
         return None
 
-    # Verify every corridor row from sr to er (step 2) is 100% open
     for row in range(sr, er + 1, 2):
         if chunk.find(35, row * w, row * w + c) != -1:
             return None
@@ -167,7 +155,6 @@ def _try_slotted_rows(
     if sr == er:
         return extra + abs(sc - ec)
 
-    # Monotonic DP layer by layer across barrier rows sr+1, sr+3, ..., er-1
     states = [(sc, extra)]
     for b in range(sr + 1, er, 2):
         base = b * w
@@ -176,7 +163,6 @@ def _try_slotted_rows(
         if opens == 0:
             return -1
         if opens > 12:
-            # Could be an open row (e.g. double-wide gap); fall back to Bitboard for safety
             return None
         trow = chunk[base:end].translate(trans)
         nxt_states = []
@@ -184,8 +170,7 @@ def _try_slotted_rows(
         if len(states) == 1:
             c0, d0 = states[0]
             while j != -1:
-                dist_j = d0 + (j - c0 if j >= c0 else c0 - j) + 2
-                nxt_states.append((j, dist_j))
+                nxt_states.append((j, d0 + (j - c0 if j >= c0 else c0 - j) + 2))
                 j = trow.find(49, j + 1)
         elif len(states) == 2:
             (c0, d0), (c1, d1) = states
@@ -213,6 +198,90 @@ def _try_slotted_rows(
     return best
 
 
+def _solve_slotted_cols(
+    chunk: bytes, r: int, c: int, w: int, sr: int, sc: int, er: int, ec: int, wall_par: int, trans: bytes
+) -> int | None:
+    """O(C) exact monotonic DP for vertical slotted/serpentine mazes using C-stride column slices."""
+    if sc > ec:
+        sr, sc, er, ec = er, ec, sr, sc
+
+    if sc == ec:
+        col_b = chunk[sc::w]
+        if (sc & 1) != wall_par:
+            if col_b.find(35) == -1:
+                return abs(sr - er)
+            return None
+        lo, hi = (sr, er) if sr < er else (er, sr)
+        if col_b.find(35, lo, hi + 1) == -1:
+            return hi - lo
+        if (sc > 0 and chunk[sc - 1 :: w].find(35) == -1) or (sc + 1 < c and chunk[sc + 1 :: w].find(35) == -1):
+            return hi - lo + 2
+        return None
+
+    extra = 0
+    if (sc & 1) == wall_par:
+        if chunk[sc + 1 :: w].find(35) != -1:
+            return None
+        sc += 1
+        extra += 1
+    if (ec & 1) == wall_par:
+        if chunk[ec - 1 :: w].find(35) != -1:
+            return None
+        ec -= 1
+        extra += 1
+
+    if sc > ec:
+        return None
+
+    for col in range(sc, ec + 1, 2):
+        if chunk[col::w].find(35) != -1:
+            return None
+
+    if sc == ec:
+        return extra + abs(sr - er)
+
+    states = [(sr, extra)]
+    for b in range(sc + 1, ec, 2):
+        col_b = chunk[b::w]
+        opens = r - col_b.count(35)
+        if opens == 0:
+            return -1
+        if opens > 12:
+            return None
+        tcol = col_b.translate(trans)
+        nxt_states = []
+        j = tcol.find(49)
+        if len(states) == 1:
+            r0, d0 = states[0]
+            while j != -1:
+                nxt_states.append((j, d0 + (j - r0 if j >= r0 else r0 - j) + 2))
+                j = tcol.find(49, j + 1)
+        elif len(states) == 2:
+            (r0, d0), (r1, d1) = states
+            while j != -1:
+                v0 = d0 + (j - r0 if j >= r0 else r0 - j)
+                v1 = d1 + (j - r1 if j >= r1 else r1 - j)
+                nxt_states.append((j, (v0 if v0 <= v1 else v1) + 2))
+                j = tcol.find(49, j + 1)
+        else:
+            while j != -1:
+                best = 10**9
+                for row_s, d_row in states:
+                    v = d_row + (j - row_s if j >= row_s else row_s - j)
+                    if v < best:
+                        best = v
+                nxt_states.append((j, best + 2))
+                j = tcol.find(49, j + 1)
+        states = nxt_states
+
+    best = 10**9
+    for row_s, d_row in states:
+        v = d_row + (er - row_s if er >= row_s else row_s - er)
+        if v < best:
+            best = v
+    return best
+
+
 def solve_batch(data: bytes) -> bytes:
     nl = data.find(10)
     t = int(data[:nl])
@@ -222,7 +291,8 @@ def solve_batch(data: bytes) -> bytes:
     int_fn = int
     data_len = len(data)
     peel = _peel_fast
-    slotted = _try_slotted_rows
+    slotted_rows = _solve_slotted_rows
+    slotted_cols = _solve_slotted_cols
 
     for _ in range(t):
         nl = data.find(10, pos)
@@ -327,7 +397,33 @@ def solve_batch(data: bytes) -> bytes:
             dc = 1
         manh = dr_abs + dc_abs
 
-        # Fast inline greedy Manhattan (2 cheap passes)
+        # Fast inline greedy Manhattan (balanced axis + horiz-first + vert-first)
+        p = s_idx
+        rc = dc_abs
+        rr = dr_abs
+        while rc or rr:
+            if rc >= rr:
+                if chunk[p + dc] != 35:
+                    p += dc
+                    rc -= 1
+                elif rr and chunk[p + dr] != 35:
+                    p += dr
+                    rr -= 1
+                else:
+                    break
+            else:
+                if chunk[p + dr] != 35:
+                    p += dr
+                    rr -= 1
+                elif rc and chunk[p + dc] != 35:
+                    p += dc
+                    rc -= 1
+                else:
+                    break
+        else:
+            out.append(str(base + manh))
+            continue
+
         p = s_idx
         rc = dc_abs
         rr = dr_abs
@@ -360,11 +456,32 @@ def solve_batch(data: bytes) -> bytes:
             out.append(str(base + manh))
             continue
 
-        # Exact O(R) DP for horizontal slotted/serpentine corridors
-        slot_ans = slotted(chunk, r, c, w, sr, sc, er, ec, trans)
-        if slot_ans is not None:
-            out.append("-1" if slot_ans == -1 else str(base + slot_ans))
-            continue
+        # O(1) memchr probe for horizontal or vertical slotted/serpentine mazes
+        if r >= 8 and c >= 15:
+            m1 = (r >> 1) & ~1
+            b0 = m1 * w
+            if chunk.find(35, b0, b0 + c) == -1 and chunk.count(35, b0 + w, b0 + w + c) * 10 >= c * 8:
+                slot_ans = slotted_rows(chunk, r, c, w, sr, sc, er, ec, 1, trans)
+                if slot_ans is not None:
+                    out.append("-1" if slot_ans == -1 else str(base + slot_ans))
+                    continue
+            elif chunk.find(35, b0 + w, b0 + w + c) == -1 and chunk.count(35, b0, b0 + c) * 10 >= c * 8:
+                slot_ans = slotted_rows(chunk, r, c, w, sr, sc, er, ec, 0, trans)
+                if slot_ans is not None:
+                    out.append("-1" if slot_ans == -1 else str(base + slot_ans))
+                    continue
+        if c >= 8 and r >= 15:
+            mc = (c >> 1) & ~1
+            if chunk[mc::w].find(35) == -1 and chunk[mc + 1 :: w].count(35) * 10 >= r * 8:
+                slot_ans = slotted_cols(chunk, r, c, w, sr, sc, er, ec, 1, trans)
+                if slot_ans is not None:
+                    out.append("-1" if slot_ans == -1 else str(base + slot_ans))
+                    continue
+            elif chunk[mc + 1 :: w].find(35) == -1 and chunk[mc::w].count(35) * 10 >= r * 8:
+                slot_ans = slotted_cols(chunk, r, c, w, sr, sc, er, ec, 0, trans)
+                if slot_ans is not None:
+                    out.append("-1" if slot_ans == -1 else str(base + slot_ans))
+                    continue
 
         # Rotate 180 deg when S and E sit in upper half so bitboards stay in low limbs
         flipped = False
