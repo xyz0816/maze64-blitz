@@ -57,15 +57,19 @@ def _solve_small(data: bytes) -> bytes:
     return ("\n".join(out) + "\n").encode()
 
 
+def _load(name: str) -> dict:
+    fd = p_open(__file__[:-7] + name, O_RDONLY)
+    src = p_read(fd, 65536)
+    close(fd)
+    ns = {}
+    exec(src, ns)
+    return ns
+
+
 def solve_batch(data: bytes) -> bytes:
     if len(data) <= 2048:
         return _solve_small(data)
-    sfd = p_open(__file__[:-7] + "solver.py", O_RDONLY)
-    src = p_read(sfd, 65536)
-    close(sfd)
-    ns = {}
-    exec(src, ns)
-    return ns["solve_large"](data, _TRANS)
+    return _load("core.py")["solve_large"](data, _TRANS, _load)
 
 
 def main() -> None:
