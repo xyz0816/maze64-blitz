@@ -25,8 +25,7 @@ def _solve_small(data: bytes) -> bytes:
         pos = end
         s = chunk.find(83)
         e = chunk.find(69)
-        d = s - e
-        if d == 1 or d == -1 or d == w or d == -w:
+        if s - e in (1, -1, w, -w):
             out.append("1")
             continue
         free = int(chunk.translate(trans), 2)
@@ -58,24 +57,15 @@ def _solve_small(data: bytes) -> bytes:
     return ("\n".join(out) + "\n").encode()
 
 
-def _load_large():
-    sfd = p_open(__file__[:-7] + "solver.py", O_RDONLY)
-    parts = []
-    while True:
-        chunk = p_read(sfd, 65536)
-        if not chunk:
-            break
-        parts.append(chunk)
-    close(sfd)
-    ns = {}
-    exec(parts[0] if len(parts) == 1 else b"".join(parts), ns)
-    return ns["solve_large"]
-
-
 def solve_batch(data: bytes) -> bytes:
     if len(data) <= 2048:
         return _solve_small(data)
-    return _load_large()(data, _TRANS)
+    sfd = p_open(__file__[:-7] + "solver.py", O_RDONLY)
+    src = p_read(sfd, 65536)
+    close(sfd)
+    ns = {}
+    exec(src, ns)
+    return ns["solve_large"](data, _TRANS)
 
 
 def main() -> None:
@@ -90,7 +80,7 @@ def main() -> None:
         chunks.append(buf)
     close(fd)
     data = chunks[0] if len(chunks) == 1 else b"".join(chunks)
-    res = _solve_small(data) if len(data) <= 2048 else solve_batch(data)
+    res = solve_batch(data)
     ofd = p_open("/output/" + stem + ".out", O_WRONLY | O_CREAT | O_TRUNC, 0o644)
     p_write(ofd, res)
     close(ofd)

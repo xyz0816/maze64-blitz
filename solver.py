@@ -3,18 +3,14 @@ _D16 = b"." * 16
 
 
 def _peel(chunk: bytes, w: int, n: int, start: int, target: int) -> tuple[int, int, int]:
-    """Check degree of start; if 0 return -1, if 1 peel forced corridor with 16-byte jumps."""
     nxt = -1
     cnt = 0
     for p in (start + 1, start - 1, start + w, start - w):
         if 0 <= p < n and chunk[p] != 35 and chunk[p] != 10:
             nxt = p
             cnt += 1
-    if cnt == 0:
-        return start, 0, -1
-    if cnt > 1:
-        return start, 0, 0
-
+    if cnt != 1:
+        return start, 0, -1 if cnt == 0 else 0
     w16 = _W16
     d16 = _D16
     rdn = n - w
@@ -43,14 +39,11 @@ def _peel(chunk: bytes, w: int, n: int, start: int, target: int) -> tuple[int, i
             if p != prev and 0 <= p < n and chunk[p] != 35 and chunk[p] != 10:
                 nxt = p
                 cnt += 1
-        if cnt == 0:
-            return cur, d, -1
-        if cnt > 1:
-            return cur, d, 0
+        if cnt != 1:
+            return cur, d, -1 if cnt == 0 else 0
 
 
 def _dp_slotted(get_strip, dim: int, p0: int, q0: int, p1: int, q1: int, wp: int, trans: bytes) -> int | None:
-    """Unified O(N) exact monotonic DP for both horizontal and vertical slotted/serpentine mazes."""
     if p0 > p1:
         p0, q0, p1, q1 = p1, q1, p0, q0
     if p0 == p1:
@@ -60,9 +53,7 @@ def _dp_slotted(get_strip, dim: int, p0: int, q0: int, p1: int, q1: int, wp: int
         lo, hi = (q0, q1) if q0 < q1 else (q1, q0)
         if s.find(35, lo, hi + 1) == -1:
             return hi - lo
-        if (p0 > 0 and get_strip(p0 - 1).find(35) == -1) or (p0 + 1 < dim and get_strip(p0 + 1).find(35) == -1):
-            return hi - lo + 2
-        return None
+        return hi - lo + 2 if (p0 > 0 and get_strip(p0 - 1).find(35) == -1) or (p0 + 1 < dim and get_strip(p0 + 1).find(35) == -1) else None
     extra = 0
     if (p0 & 1) == wp:
         if get_strip(p0 + 1).find(35) != -1:
@@ -74,11 +65,8 @@ def _dp_slotted(get_strip, dim: int, p0: int, q0: int, p1: int, q1: int, wp: int
             return None
         p1 -= 1
         extra += 1
-    if p0 > p1:
+    if p0 > p1 or any(get_strip(i).find(35) != -1 for i in range(p0, p1 + 1, 2)):
         return None
-    for idx in range(p0, p1 + 1, 2):
-        if get_strip(idx).find(35) != -1:
-            return None
     if p0 == p1:
         return extra + abs(q0 - q1)
     states = [(q0, extra)]
@@ -93,8 +81,7 @@ def _dp_slotted(get_strip, dim: int, p0: int, q0: int, p1: int, q1: int, wp: int
         nxt = []
         j = ts.find(49)
         while j != -1:
-            best = min(ds + abs(j - ps) for ps, ds in states)
-            nxt.append((j, best + 2))
+            nxt.append((j, min(ds + abs(j - ps) for ps, ds in states) + 2))
             j = ts.find(49, j + 1)
         states = nxt
     return min(ds + abs(q1 - ps) for ps, ds in states)
@@ -124,33 +111,25 @@ def solve_large(data: bytes, trans: bytes) -> bytes:
 
         s_idx = chunk.find(83)
         e_idx = chunk.find(69)
-        diff = s_idx - e_idx
-        if diff == 1 or diff == -1 or diff == w or diff == -w:
+        if s_idx - e_idx in (1, -1, w, -w):
             out.append("1")
             continue
 
         base = 0
         if n >= 500:
             s_idx, ds, st = peel(chunk, w, n, s_idx, e_idx)
-            if st == 1:
-                out.append(str(ds))
-                continue
-            if st == -1:
-                out.append("-1")
+            if st:
+                out.append("-1" if st == -1 else str(ds))
                 continue
             e_idx, de, st = peel(chunk, w, n, e_idx, s_idx)
-            if st == 1:
-                out.append(str(ds + de))
-                continue
-            if st == -1:
-                out.append("-1")
+            if st:
+                out.append("-1" if st == -1 else str(ds + de))
                 continue
             base = ds + de
             if s_idx == e_idx:
                 out.append(str(base))
                 continue
-            diff = s_idx - e_idx
-            if diff == 1 or diff == -1 or diff == w or diff == -w:
+            if s_idx - e_idx in (1, -1, w, -w):
                 out.append(str(base + 1))
                 continue
 
@@ -163,36 +142,24 @@ def solve_large(data: bytes, trans: bytes) -> bytes:
         manh = dr_abs + dc_abs
 
         # Fast inline greedy Manhattan (2 passes)
-        p = s_idx
-        rc = dc_abs
-        rr = dr_abs
-        while rc or rr:
-            if rc and chunk[p + dc] != 35:
-                p += dc
-                rc -= 1
-            elif rr and chunk[p + dr] != 35:
-                p += dr
-                rr -= 1
+        hit = False
+        for d1, r1, d2, r2 in ((dc, dc_abs, dr, dr_abs), (dr, dr_abs, dc, dc_abs)):
+            p = s_idx
+            a, b_rem = r1, r2
+            while a or b_rem:
+                if a and chunk[p + d1] != 35:
+                    p += d1
+                    a -= 1
+                elif b_rem and chunk[p + d2] != 35:
+                    p += d2
+                    b_rem -= 1
+                else:
+                    break
             else:
+                out.append(str(base + manh))
+                hit = True
                 break
-        else:
-            out.append(str(base + manh))
-            continue
-
-        p = s_idx
-        rc = dc_abs
-        rr = dr_abs
-        while rc or rr:
-            if rr and chunk[p + dr] != 35:
-                p += dr
-                rr -= 1
-            elif rc and chunk[p + dc] != 35:
-                p += dc
-                rc -= 1
-            else:
-                break
-        else:
-            out.append(str(base + manh))
+        if hit:
             continue
 
         # O(1) memchr probe for horizontal or vertical slotted/serpentine mazes
@@ -270,47 +237,10 @@ def solve_large(data: bytes, trans: bytes) -> bytes:
                 out.append("-1")
                 continue
 
-        # Early 4-step pocket check + blind advance
+        # 8x unrolled half-width bipartite BiBFS with early pocket check & blind skip
+        ans = -1
         pf = f
         pb = b
-        f = (f | (f << 1) | (f << k1) | (f >> k)) & free1
-        b = (b | (b << 1) | (b << k1) | (b >> k)) & free1
-        steps += 2
-        if f & b:
-            out.append(str(base + steps))
-            continue
-        f = (f | (f >> 1) | (f << k) | (f >> k1)) & free0
-        b = (b | (b >> 1) | (b << k) | (b >> k1)) & free0
-        steps += 2
-        if f & b:
-            out.append(str(base + steps))
-            continue
-        if f == pf or b == pb:
-            out.append("-1")
-            continue
-
-        blind = (manh - steps - 1) >> 2
-        qi = 0
-        dead = False
-        while qi < blind:
-            pf = f
-            pb = b
-            f = (f | (f << 1) | (f << k1) | (f >> k)) & free1
-            b = (b | (b << 1) | (b << k1) | (b >> k)) & free1
-            f = (f | (f >> 1) | (f << k) | (f >> k1)) & free0
-            b = (b | (b >> 1) | (b << k) | (b >> k1)) & free0
-            steps += 4
-            qi += 1
-            if (qi & 3) == 0 and (f == pf or b == pb):
-                dead = True
-                break
-        if dead:
-            out.append("-1")
-            continue
-
-        ans = -1
-        pf = 0
-        pb = 0
         chk_gap = 1
         cnt_chk = 0
         while True:
