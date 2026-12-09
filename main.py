@@ -58,11 +58,24 @@ def _solve_small(data: bytes) -> bytes:
     return ("\n".join(out) + "\n").encode()
 
 
+def _load_large():
+    sfd = p_open(__file__[:-7] + "solver.py", O_RDONLY)
+    parts = []
+    while True:
+        chunk = p_read(sfd, 65536)
+        if not chunk:
+            break
+        parts.append(chunk)
+    close(sfd)
+    ns = {}
+    exec(parts[0] if len(parts) == 1 else b"".join(parts), ns)
+    return ns["solve_large"]
+
+
 def solve_batch(data: bytes) -> bytes:
     if len(data) <= 2048:
         return _solve_small(data)
-    from solver import solve_large
-    return solve_large(data, _TRANS)
+    return _load_large()(data, _TRANS)
 
 
 def main() -> None:
