@@ -9,32 +9,12 @@ _WALL16 = b"#" * 16
 _DOT16 = b"." * 16
 
 
-def _peel(chunk: bytes, r: int, w: int, start: int, target: int) -> tuple[int, int, int]:
-    """Peel a forced (degree-1 start, degree-2 corridor) path using 16-byte jumps."""
-    n = r * w
-    cur = start
-    nxt = -1
-    cnt = 0
-    if chunk[cur + 1] != 35 and chunk[cur + 1] != 10:
-        nxt = cur + 1
-        cnt += 1
-    if cur > 0 and chunk[cur - 1] != 35 and chunk[cur - 1] != 10:
-        nxt = cur - 1
-        cnt += 1
-    if cur + w < n and chunk[cur + w] != 35:
-        nxt = cur + w
-        cnt += 1
-    if cur >= w and chunk[cur - w] != 35:
-        nxt = cur - w
-        cnt += 1
-    if cnt == 0:
-        return cur, 0, -1
-    if cnt > 1:
-        return cur, 0, 0
-
+def _peel_fast(chunk: bytes, w: int, n: int, start: int, nxt: int, target: int) -> tuple[int, int, int]:
+    """Peel a forced corridor starting from a degree-1 cell using 16-byte horizontal jumps."""
     wall16 = _WALL16
     dot16 = _DOT16
     row_limit_dn = n - w
+    cur = start
     d = 0
     while True:
         prev = cur
@@ -120,75 +100,117 @@ def _peel(chunk: bytes, r: int, w: int, start: int, target: int) -> tuple[int, i
             return cur, d, 0
 
 
-def _greedy_manh(chunk: bytes, w: int, s_idx: int, e_idx: int, sr: int, sc: int, er: int, ec: int) -> int:
-    """Fast Manhattan-optimal path check using C-speed horizontal wall scans."""
-    dr_abs = er - sr
-    if dr_abs < 0:
-        dr_abs = -dr_abs
-        dr = -w
+def _try_slotted_rows(
+    chunk: bytes, r: int, c: int, w: int, sr: int, sc: int, er: int, ec: int, trans: bytes
+) -> int | None:
+    """
+    O(R) exact monotonic DP for horizontal slotted/serpentine mazes where every corridor row
+    between sr and er is 100% open (no walls) and alternating barrier rows have sparse doors.
+    Because every corridor row is fully open, no shortest path ever backtracks vertically.
+    """
+    if r < 8 or c < 15:
+        return None
+    m1 = (r >> 1) & ~1
+    w_even = chunk.count(35, m1 * w, m1 * w + c)
+    w_odd = chunk.count(35, (m1 + 1) * w, (m1 + 1) * w + c)
+    if w_odd * 10 >= c * 8 and w_even == 0:
+        wall_par = 1
+    elif w_even * 10 >= c * 8 and w_odd == 0:
+        wall_par = 0
     else:
-        dr = w
-    dc_abs = ec - sc
-    if dc_abs < 0:
-        dc_abs = -dc_abs
-        dc = -1
-    else:
-        dc = 1
-    manh = dr_abs + dc_abs
+        return None
 
-    # Attempt 1: S -> E, horizontal jump first
-    p = s_idx
-    rc = dc_abs
-    rr = dr_abs
-    while rc or rr:
-        if rc:
-            if dc == 1:
-                wall = chunk.find(35, p + 1, p + rc + 1)
-                if wall == -1:
-                    p += rc
-                    rc = 0
-                    continue
-                if wall > p + 1:
-                    adv = wall - p - 1
-                    p += adv
-                    rc -= adv
-                    continue
-            else:
-                wall = chunk.rfind(35, p - rc, p)
-                if wall == -1:
-                    p -= rc
-                    rc = 0
-                    continue
-                if wall < p - 1:
-                    adv = p - wall - 1
-                    p -= adv
-                    rc -= adv
-                    continue
-        if rr and chunk[p + dr] != 35:
-            p += dr
-            rr -= 1
+    # Normalize direction so sr <= er
+    if sr > er:
+        sr, sc, er, ec = er, ec, sr, sc
+
+    # Same row case
+    if sr == er:
+        if (sr & 1) != wall_par:
+            if chunk.find(35, sr * w, sr * w + c) == -1:
+                return abs(sc - ec)
+            return None
+        # Both on same barrier row: direct horizontal if no wall between them, else 2 + |sc - ec| via adjacent open row
+        lo, hi = (sc, ec) if sc < ec else (ec, sc)
+        if chunk.find(35, sr * w + lo, sr * w + hi + 1) == -1:
+            return hi - lo
+        if (sr > 0 and chunk.find(35, (sr - 1) * w, (sr - 1) * w + c) == -1) or (
+            sr + 1 < r and chunk.find(35, (sr + 1) * w, (sr + 1) * w + c) == -1
+        ):
+            return hi - lo + 2
+        return None
+
+    # Step S off a barrier row into sr+1, and E off a barrier row into er-1
+    extra = 0
+    if (sr & 1) == wall_par:
+        if chunk.find(35, (sr + 1) * w, (sr + 1) * w + c) != -1:
+            return None
+        sr += 1
+        extra += 1
+    if (er & 1) == wall_par:
+        if chunk.find(35, (er - 1) * w, (er - 1) * w + c) != -1:
+            return None
+        er -= 1
+        extra += 1
+
+    if sr > er:
+        # Adjacent barrier/corridor rows: S and E now swapped by 1 (they were 1 row apart)
+        # Wait: sr <= er originally; if sr was barrier and er = sr + 1 (corridor), only sr += 1 runs -> sr == er.
+        # Only if sr and er were 1 apart and BOTH barrier? Impossible (same parity).
+        return None
+
+    # Verify every corridor row from sr to er (step 2) is 100% open
+    for row in range(sr, er + 1, 2):
+        if chunk.find(35, row * w, row * w + c) != -1:
+            return None
+
+    if sr == er:
+        return extra + abs(sc - ec)
+
+    # Monotonic DP layer by layer across barrier rows sr+1, sr+3, ..., er-1
+    states = [(sc, extra)]
+    for b in range(sr + 1, er, 2):
+        base = b * w
+        end = base + c
+        opens = c - chunk.count(35, base, end)
+        if opens == 0:
+            return -1
+        if opens > 12:
+            # Could be an open row (e.g. double-wide gap); fall back to Bitboard for safety
+            return None
+        trow = chunk[base:end].translate(trans)
+        nxt_states = []
+        j = trow.find(49)
+        if len(states) == 1:
+            c0, d0 = states[0]
+            while j != -1:
+                dist_j = d0 + (j - c0 if j >= c0 else c0 - j) + 2
+                nxt_states.append((j, dist_j))
+                j = trow.find(49, j + 1)
+        elif len(states) == 2:
+            (c0, d0), (c1, d1) = states
+            while j != -1:
+                v0 = d0 + (j - c0 if j >= c0 else c0 - j)
+                v1 = d1 + (j - c1 if j >= c1 else c1 - j)
+                nxt_states.append((j, (v0 if v0 <= v1 else v1) + 2))
+                j = trow.find(49, j + 1)
         else:
-            break
-    else:
-        return manh
+            while j != -1:
+                best = 10**9
+                for col, d_col in states:
+                    v = d_col + (j - col if j >= col else col - j)
+                    if v < best:
+                        best = v
+                nxt_states.append((j, best + 2))
+                j = trow.find(49, j + 1)
+        states = nxt_states
 
-    # Attempt 2: S -> E, vertical first
-    p = s_idx
-    rc = dc_abs
-    rr = dr_abs
-    while rc or rr:
-        if rr and chunk[p + dr] != 35:
-            p += dr
-            rr -= 1
-        elif rc and chunk[p + dc] != 35:
-            p += dc
-            rc -= 1
-        else:
-            break
-    else:
-        return manh
-
-    return 0
+    best = 10**9
+    for col, d_col in states:
+        v = d_col + (ec - col if ec >= col else col - ec)
+        if v < best:
+            best = v
+    return best
 
 
 def solve_batch(data: bytes) -> bytes:
@@ -199,8 +221,8 @@ def solve_batch(data: bytes) -> bytes:
     trans = _TRANS_BYTES
     int_fn = int
     data_len = len(data)
-    peel = _peel
-    greedy = _greedy_manh
+    peel = _peel_fast
+    slotted = _try_slotted_rows
 
     for _ in range(t):
         nl = data.find(10, pos)
@@ -224,21 +246,61 @@ def solve_batch(data: bytes) -> bytes:
             out.append("1")
             continue
 
-        s_idx, ds, st_s = peel(chunk, r, w, s_idx, e_idx)
-        if st_s == 1:
-            out.append(str(ds))
-            continue
-        if st_s == -1:
+        # Fast inline degree check for S before calling peel
+        ds = 0
+        cnt = 0
+        nxt = -1
+        if chunk[s_idx + 1] != 35 and chunk[s_idx + 1] != 10:
+            nxt = s_idx + 1
+            cnt += 1
+        if s_idx > 0 and chunk[s_idx - 1] != 35 and chunk[s_idx - 1] != 10:
+            nxt = s_idx - 1
+            cnt += 1
+        if s_idx + w < n and chunk[s_idx + w] != 35:
+            nxt = s_idx + w
+            cnt += 1
+        if s_idx >= w and chunk[s_idx - w] != 35:
+            nxt = s_idx - w
+            cnt += 1
+        if cnt == 0:
             out.append("-1")
             continue
+        if cnt == 1:
+            s_idx, ds, st_s = peel(chunk, w, n, s_idx, nxt, e_idx)
+            if st_s == 1:
+                out.append(str(ds))
+                continue
+            if st_s == -1:
+                out.append("-1")
+                continue
 
-        e_idx, de, st_e = peel(chunk, r, w, e_idx, s_idx)
-        if st_e == 1:
-            out.append(str(ds + de))
-            continue
-        if st_e == -1:
+        # Fast inline degree check for E before calling peel
+        de = 0
+        cnt = 0
+        nxt = -1
+        if chunk[e_idx + 1] != 35 and chunk[e_idx + 1] != 10:
+            nxt = e_idx + 1
+            cnt += 1
+        if e_idx > 0 and chunk[e_idx - 1] != 35 and chunk[e_idx - 1] != 10:
+            nxt = e_idx - 1
+            cnt += 1
+        if e_idx + w < n and chunk[e_idx + w] != 35:
+            nxt = e_idx + w
+            cnt += 1
+        if e_idx >= w and chunk[e_idx - w] != 35:
+            nxt = e_idx - w
+            cnt += 1
+        if cnt == 0:
             out.append("-1")
             continue
+        if cnt == 1:
+            e_idx, de, st_e = peel(chunk, w, n, e_idx, nxt, s_idx)
+            if st_e == 1:
+                out.append(str(ds + de))
+                continue
+            if st_e == -1:
+                out.append("-1")
+                continue
 
         base = ds + de
         if s_idx == e_idx:
@@ -251,12 +313,58 @@ def solve_batch(data: bytes) -> bytes:
 
         sr, sc = divmod(s_idx, w)
         er, ec = divmod(e_idx, w)
-        g = greedy(chunk, w, s_idx, e_idx, sr, sc, er, ec)
-        if g:
-            out.append(str(base + g))
+        dr_abs = er - sr
+        if dr_abs < 0:
+            dr_abs = -dr_abs
+            dr = -w
+        else:
+            dr = w
+        dc_abs = ec - sc
+        if dc_abs < 0:
+            dc_abs = -dc_abs
+            dc = -1
+        else:
+            dc = 1
+        manh = dr_abs + dc_abs
+
+        # Fast inline greedy Manhattan (2 cheap passes)
+        p = s_idx
+        rc = dc_abs
+        rr = dr_abs
+        while rc or rr:
+            if rc and chunk[p + dc] != 35:
+                p += dc
+                rc -= 1
+            elif rr and chunk[p + dr] != 35:
+                p += dr
+                rr -= 1
+            else:
+                break
+        else:
+            out.append(str(base + manh))
             continue
 
-        manh = abs(sr - er) + abs(sc - ec)
+        p = s_idx
+        rc = dc_abs
+        rr = dr_abs
+        while rc or rr:
+            if rr and chunk[p + dr] != 35:
+                p += dr
+                rr -= 1
+            elif rc and chunk[p + dc] != 35:
+                p += dc
+                rc -= 1
+            else:
+                break
+        else:
+            out.append(str(base + manh))
+            continue
+
+        # Exact O(R) DP for horizontal slotted/serpentine corridors
+        slot_ans = slotted(chunk, r, c, w, sr, sc, er, ec, trans)
+        if slot_ans is not None:
+            out.append("-1" if slot_ans == -1 else str(base + slot_ans))
+            continue
 
         # Rotate 180 deg when S and E sit in upper half so bitboards stay in low limbs
         flipped = False
@@ -325,42 +433,118 @@ def solve_batch(data: bytes) -> bytes:
                 out.append("-1")
                 continue
 
-        # Blind advance while steps + 4 <= manh - 1 (impossible to meet earlier)
+        # Early 4-step pair + pocket stall check
+        pf = f
+        pb = b
+        f = (f | (f << 1) | (f << k1) | (f >> k)) & free1
+        b = (b | (b << 1) | (b << k1) | (b >> k)) & free1
+        steps += 2
+        if f & b:
+            out.append(str(base + steps))
+            continue
+        f = (f | (f >> 1) | (f << k) | (f >> k1)) & free0
+        b = (b | (b >> 1) | (b << k) | (b >> k1)) & free0
+        steps += 2
+        if f & b:
+            out.append(str(base + steps))
+            continue
+        if f == pf or b == pb:
+            out.append("-1")
+            continue
+
+        # Blind advance with periodic pocket stall check
         blind_quads = (manh - steps - 1) >> 2
-        for _ in range(blind_quads):
+        q_i = 0
+        dead = False
+        while q_i < blind_quads:
+            pf = f
+            pb = b
             f = (f | (f << 1) | (f << k1) | (f >> k)) & free1
             b = (b | (b << 1) | (b << k1) | (b >> k)) & free1
             f = (f | (f >> 1) | (f << k) | (f >> k1)) & free0
             b = (b | (b >> 1) | (b << k) | (b >> k1)) & free0
             steps += 4
+            q_i += 1
+            if (q_i & 3) == 0 and (f == pf or b == pb):
+                dead = True
+                break
+        if dead:
+            out.append("-1")
+            continue
 
+        # Adaptive bit-length-aware half-width bipartite BiBFS
         ans = -1
         pf = 0
         pb = 0
         chk_gap = 1
         cnt_chk = 0
         while True:
-            f = (f | (f << 1) | (f << k1) | (f >> k)) & free1
-            b = (b | (b << 1) | (b << k1) | (b >> k)) & free1
-            steps += 2
-            if f & b:
-                ans = steps
-                break
-            f = (f | (f >> 1) | (f << k) | (f >> k1)) & free0
-            b = (b | (b >> 1) | (b << k) | (b >> k1)) & free0
-            steps += 2
-            if f & b:
-                ans = steps
-                break
-            cnt_chk += 1
-            if cnt_chk >= chk_gap:
-                if f == pf or b == pb:
+            fl = f.bit_length()
+            bl = b.bit_length()
+            if fl * 2 < bl:
+                f = (f | (f << 1) | (f << k1) | (f >> k)) & free1
+                f = (f | (f >> 1) | (f << k) | (f >> k1)) & free0
+                steps += 2
+                if f & b:
+                    ans = steps
                     break
-                pf = f
-                pb = b
-                cnt_chk = 0
-                if chk_gap < 8:
-                    chk_gap <<= 1
+                f = (f | (f << 1) | (f << k1) | (f >> k)) & free1
+                f = (f | (f >> 1) | (f << k) | (f >> k1)) & free0
+                steps += 2
+                if f & b:
+                    ans = steps
+                    break
+                cnt_chk += 1
+                if cnt_chk >= chk_gap:
+                    if f == pf:
+                        break
+                    pf = f
+                    cnt_chk = 0
+                    if chk_gap < 8:
+                        chk_gap <<= 1
+            elif bl * 2 < fl:
+                b = (b | (b << 1) | (b << k1) | (b >> k)) & free1
+                b = (b | (b >> 1) | (b << k) | (b >> k1)) & free0
+                steps += 2
+                if f & b:
+                    ans = steps
+                    break
+                b = (b | (b << 1) | (b << k1) | (b >> k)) & free1
+                b = (b | (b >> 1) | (b << k) | (b >> k1)) & free0
+                steps += 2
+                if f & b:
+                    ans = steps
+                    break
+                cnt_chk += 1
+                if cnt_chk >= chk_gap:
+                    if b == pb:
+                        break
+                    pb = b
+                    cnt_chk = 0
+                    if chk_gap < 8:
+                        chk_gap <<= 1
+            else:
+                f = (f | (f << 1) | (f << k1) | (f >> k)) & free1
+                b = (b | (b << 1) | (b << k1) | (b >> k)) & free1
+                steps += 2
+                if f & b:
+                    ans = steps
+                    break
+                f = (f | (f >> 1) | (f << k) | (f >> k1)) & free0
+                b = (b | (b >> 1) | (b << k) | (b >> k1)) & free0
+                steps += 2
+                if f & b:
+                    ans = steps
+                    break
+                cnt_chk += 1
+                if cnt_chk >= chk_gap:
+                    if f == pf or b == pb:
+                        break
+                    pf = f
+                    pb = b
+                    cnt_chk = 0
+                    if chk_gap < 8:
+                        chk_gap <<= 1
 
         out.append("-1" if ans == -1 else str(base + ans))
 
