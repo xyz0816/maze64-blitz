@@ -1,42 +1,4 @@
-_W16 = b"#" * 16
-_D16 = b"." * 16
-
-
-def peel(chunk: bytes, w: int, n: int, start: int, nxt: int, target: int) -> tuple[int, int, int]:
-    """Peel a forced degree-1/2 corridor with 16-byte horizontal jumps."""
-    w16 = _W16
-    d16 = _D16
-    rdn = n - w
-    cur = start
-    d = 0
-    while True:
-        prev = cur
-        cur = nxt
-        d += 1
-        if cur == target:
-            return cur, d, 1
-        step = cur - prev
-        if step == 1:
-            while cur + 17 <= n and chunk[cur + 1 : cur + 17] == d16 and (cur < w or chunk[cur - w : cur - w + 16] == w16) and (cur >= rdn or chunk[cur + w : cur + w + 16] == w16):
-                cur += 16
-                d += 16
-                prev = cur - 1
-        elif step == -1:
-            while cur >= 16 and chunk[cur - 16 : cur] == d16 and (cur < w + 15 or chunk[cur - w - 15 : cur - w + 1] == w16) and (cur + w >= n or chunk[cur + w - 15 : cur + w + 1] == w16):
-                cur -= 16
-                d += 16
-                prev = cur + 1
-        nxt = -1
-        cnt = 0
-        for p in (cur + 1, cur - 1, cur + w, cur - w):
-            if p != prev and 0 <= p < n and chunk[p] != 35 and chunk[p] != 10:
-                nxt = p
-                cnt += 1
-        if cnt != 1:
-            return cur, d, -1 if cnt == 0 else 0
-
-
-def dp_slotted(get_strip, dim: int, p0: int, q0: int, p1: int, q1: int, wp: int, trans: bytes) -> int | None:
+def slotted(get_strip, dim: int, p0: int, q0: int, p1: int, q1: int, wp: int, trans: bytes) -> int | None:
     """Unified O(N) exact monotonic DP for horizontal and vertical slotted/serpentine mazes."""
     if p0 > p1:
         p0, q0, p1, q1 = p1, q1, p0, q0
