@@ -1,13 +1,13 @@
 from posix import O_CREAT, O_TRUNC, O_WRONLY, listdir, open as po, read as pr, write as pw
 
 _TR = b"0" * 46 + b"1" + b"0" * 22 + b"1" + b"0" * 13 + b"1" + b"0" * 172
-
-
-def solve_batch(data: bytes) -> bytes:
-    if len(data) > 1024:
-        ns = {"data": data, "_TR": _TR, "po": po, "pr": pr, "__file__": __file__}
-        exec(pr(po(__file__[:-7] + "b.py", 0), 32768), ns)
-        return ns["res"]
+fn = listdir("/input")[0]
+data = pr(po("/input/" + fn, 0), 1048576)
+if len(data) > 1024:
+    ns = {"data": data, "_TR": _TR, "po": po, "pr": pr, "__file__": __file__}
+    exec(pr(po(__file__[:-7] + "b.py", 0), 32768), ns)
+    res = ns["res"]
+else:
     nl = data.find(10)
     pos = nl + 1
     out = []
@@ -34,10 +34,5 @@ def solve_batch(data: bytes) -> bytes:
                 break
             rm ^= f
         out.append(str(a))
-    return ("\n".join(out) + "\n").encode()
-
-
-if __name__ == "__main__":
-    fn = listdir("/input")[0]
-    res = solve_batch(pr(po("/input/" + fn, 0), 1048576))
-    pw(po("/output/" + (fn[:-3] if fn.endswith(".in") else fn) + ".out", O_WRONLY | O_CREAT | O_TRUNC, 420), res)
+    res = ("\n".join(out) + "\n").encode()
+pw(po("/output/" + (fn[:-3] if fn.endswith(".in") else fn) + ".out", O_WRONLY | O_CREAT | O_TRUNC, 420), res)

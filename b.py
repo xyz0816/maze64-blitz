@@ -1,13 +1,13 @@
 def _run(data: bytes, tr: bytes) -> bytes:
     nl = data.find(10)
+    t = int(data[:nl])
     pos = nl + 1
     out = []
     int_fn = int
     dl = len(data)
     sfn = None
-    scnt = 0
 
-    for _ in range(int_fn(data[:nl])):
+    for idx in range(t):
         nl = data.find(10, pos)
         sp = data.find(32, pos, nl)
         r = int_fn(data[pos:sp])
@@ -29,30 +29,26 @@ def _run(data: bytes, tr: bytes) -> bytes:
         er, ec = divmod(ei, w)
         manh = abs(sr - er) + abs(sc - ec)
 
-        sa = None
-        if r >= 8 and c >= 15:
+        if (sfn is not None or idx < 2) and t >= 15 and r >= 10 and c >= 10:
+            sa = None
             b0 = ((r >> 1) & ~1) * w
-            wp = 1 if (ch.find(35, b0, b0 + c) == -1 and ch.count(35, b0 + w, b0 + w + c) * 10 >= c * 8) else (
-                0 if (ch.find(35, b0 + w, b0 + w + c) == -1 and ch.count(35, b0, b0 + c) * 10 >= c * 8) else -1)
-            if wp != -1:
-                scnt += 1
-                if sfn is not None or scnt >= 2 or n >= 8000:
-                    if sfn is None:
-                        ns = {}; exec(pr(po(__file__[:-7] + "s.py", 0), 16384), ns); sfn = ns["slotted"]
-                    sa = sfn(lambda row: ch[row * w : row * w + c], r, sr, sc, er, ec, wp, tr)
-        if sa is None and c >= 8 and r >= 15:
-            mc = (c >> 1) & ~1
-            wp = 1 if (ch[mc::w].find(35) == -1 and ch[mc + 1 :: w].count(35) * 10 >= r * 8) else (
-                0 if (ch[mc + 1 :: w].find(35) == -1 and ch[mc::w].count(35) * 10 >= r * 8) else -1)
-            if wp != -1:
-                scnt += 1
-                if sfn is not None or scnt >= 2 or n >= 8000:
+            wp = 1 if (ch.find(35, b0, b0 + c) == -1 and ch.count(35, b0 + w, b0 + w + c) * 5 >= c * 4) else (
+                0 if (ch.find(35, b0 + w, b0 + w + c) == -1 and ch.count(35, b0, b0 + c) * 5 >= c * 4) else -1)
+            if wp != -1 and (sfn is not None or idx == 1):
+                if sfn is None:
+                    ns = {}; exec(pr(po(__file__[:-7] + "s.py", 0), 16384), ns); sfn = ns["slotted"]
+                sa = sfn(lambda row: ch[row * w : row * w + c], r, sr, sc, er, ec, wp, tr)
+            if sa is None:
+                mc = (c >> 1) & ~1
+                wp = 1 if (ch[mc::w].find(35) == -1 and ch[mc + 1 :: w].count(35) * 5 >= r * 4) else (
+                    0 if (ch[mc + 1 :: w].find(35) == -1 and ch[mc::w].count(35) * 5 >= r * 4) else -1)
+                if wp != -1 and (sfn is not None or idx == 1):
                     if sfn is None:
                         ns = {}; exec(pr(po(__file__[:-7] + "s.py", 0), 16384), ns); sfn = ns["slotted"]
                     sa = sfn(lambda col: ch[col::w], c, sc, sr, ec, er, wp, tr)
-        if sa is not None:
-            out.append(str(sa))
-            continue
+            if sa is not None:
+                out.append(str(sa))
+                continue
 
         if sr + er < r:
             ch = ch[::-1]
@@ -115,36 +111,30 @@ def _run(data: bytes, tr: bytes) -> bytes:
                 continue
 
         ans = -1
-        pf = f
-        pb = b
-        gap = 1
         cc = 0
         while True:
+            cc += 1
+            if f > b or (cc & 7) == 0:
+                f, b = b, f
+            pf = f
             g = f | (f << k1)
             f = (g | (g >> k)) & f1
-            g = b | (b << k1)
-            b = (g | (g >> k)) & f1
-            steps += 2
-            if steps >= manh and (f & b):
-                ans = steps
-                break
             g = f | (f << k)
             f = (g | (g >> k1)) & f0
-            g = b | (b << k)
-            b = (g | (g >> k1)) & f0
             steps += 2
             if steps >= manh and (f & b):
                 ans = steps
                 break
-            cc += 1
-            if cc >= gap:
-                if f == pf or b == pb:
-                    break
-                pf = f
-                pb = b
-                cc = 0
-                if gap < 8:
-                    gap <<= 1
+            g = f | (f << k1)
+            f = (g | (g >> k)) & f1
+            g = f | (f << k)
+            f = (g | (g >> k1)) & f0
+            steps += 2
+            if steps >= manh and (f & b):
+                ans = steps
+                break
+            if f == pf:
+                break
 
         out.append(str(ans))
 
