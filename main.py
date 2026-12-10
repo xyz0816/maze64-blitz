@@ -1,68 +1,45 @@
-from posix import O_CREAT, O_RDONLY, O_TRUNC, O_WRONLY, close, listdir, open as p_open, read as p_read, write as p_write
+from posix import O_CREAT, O_TRUNC, O_WRONLY, listdir, open as po, read as pr, write as pw
 
-_TRANS = (
-    b"0000000000000000000000000000000000000000000000100000000000000000"
-    b"0000010000000000000100000000000000000000000000000000000000000000"
-    b"0000000000000000000000000000000000000000000000000000000000000000"
-    b"0000000000000000000000000000000000000000000000000000000000000000"
-)
-
-
-def _load(name: str) -> dict:
-    fd = p_open(__file__[:-7] + name, O_RDONLY)
-    src = p_read(fd, 65536)
-    close(fd)
-    ns = {}
-    exec(src, ns)
-    return ns
+_TR = b"0" * 46 + b"1" + b"0" * 22 + b"1" + b"0" * 13 + b"1" + b"0" * 172
 
 
 def solve_batch(data: bytes) -> bytes:
-    if len(data) > 2048:
-        return _load("b.py")["solve"](data, _TRANS, _load)
+    if len(data) > 1024:
+        ns = {"data": data, "_TR": _TR, "__file__": __file__}
+        exec(pr(po(__file__[:-7] + "b.py", 0), 32768), ns)
+        return ns["res"]
     nl = data.find(10)
-    t = int(data[:nl])
     pos = nl + 1
     out = []
-    n_len = len(data)
-    for _ in range(t):
+    dl = len(data)
+    for _ in range(int(data[:nl])):
         nl = data.find(10, pos)
         sp = data.find(32, pos, nl)
         r = int(data[pos:sp])
         w = int(data[sp + 1 : nl]) + 1
-        start = nl + 1
+        st = nl + 1
         n = r * w
-        end = start + n
-        chunk = data[start:end] if end <= n_len else data[start:n_len] + b"\n"
-        pos = end
-        free = int(chunk.translate(_TRANS), 2)
-        f = 1 << (n - 1 - chunk.find(83))
-        eb = 1 << (n - 1 - chunk.find(69))
-        rem = free ^ f
-        steps = 0
-        ans = -1
+        en = st + n
+        ch = data[st:en] if en <= dl else data[st:dl] + b"\n"
+        pos = en
+        fr = int(ch.translate(_TR), 2)
+        f = 1 << (n - 1 - ch.find(83))
+        eb = 1 << (n - 1 - ch.find(69))
+        rm = fr ^ f
+        d = 0
+        a = -1
         while f:
-            steps += 1
-            f = ((f << 1) | (f >> 1) | (f << w) | (f >> w)) & rem
+            d += 1
+            f = ((f << 1) | (f >> 1) | (f << w) | (f >> w)) & rm
             if f & eb:
-                ans = steps
+                a = d
                 break
-            rem ^= f
-        out.append(str(ans))
+            rm ^= f
+        out.append(str(a))
     return ("\n".join(out) + "\n").encode()
 
 
 if __name__ == "__main__":
     fn = listdir("/input")[0]
-    fd = p_open("/input/" + fn, O_RDONLY)
-    parts = []
-    while True:
-        buf = p_read(fd, 65536)
-        if not buf:
-            break
-        parts.append(buf)
-    close(fd)
-    res = solve_batch(parts[0] if len(parts) == 1 else b"".join(parts))
-    ofd = p_open("/output/" + (fn[:-3] if fn.endswith(".in") else fn) + ".out", O_WRONLY | O_CREAT | O_TRUNC, 0o644)
-    p_write(ofd, res)
-    close(ofd)
+    res = solve_batch(pr(po("/input/" + fn, 0), 1048576))
+    pw(po("/output/" + (fn[:-3] if fn.endswith(".in") else fn) + ".out", O_WRONLY | O_CREAT | O_TRUNC, 420), res)
