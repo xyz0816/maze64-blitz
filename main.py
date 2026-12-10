@@ -5,7 +5,7 @@ _TR = b"0" * 46 + b"1" + b"0" * 22 + b"1" + b"0" * 13 + b"1" + b"0" * 172
 
 def solve_batch(data: bytes) -> bytes:
     if len(data) > 1024:
-        ns = {"data": data, "_TR": _TR, "__file__": __file__}
+        ns = {"data": data, "_TR": _TR, "po": po, "pr": pr, "__file__": __file__}
         exec(pr(po(__file__[:-7] + "b.py", 0), 32768), ns)
         return ns["res"]
     nl = data.find(10)
@@ -15,10 +15,8 @@ def solve_batch(data: bytes) -> bytes:
     for _ in range(int(data[:nl])):
         nl = data.find(10, pos)
         sp = data.find(32, pos, nl)
-        r = int(data[pos:sp])
-        w = int(data[sp + 1 : nl]) + 1
+        n = int(data[pos:sp]) * (w := int(data[sp + 1 : nl]) + 1)
         st = nl + 1
-        n = r * w
         en = st + n
         ch = data[st:en] if en <= dl else data[st:dl] + b"\n"
         pos = en

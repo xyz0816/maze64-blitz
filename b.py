@@ -1,9 +1,5 @@
-from posix import open as po, read as pr
-
-
 def _run(data: bytes, tr: bytes) -> bytes:
     nl = data.find(10)
-    t = int(data[:nl])
     pos = nl + 1
     out = []
     int_fn = int
@@ -11,7 +7,7 @@ def _run(data: bytes, tr: bytes) -> bytes:
     sfn = None
     scnt = 0
 
-    for _ in range(t):
+    for _ in range(int_fn(data[:nl])):
         nl = data.find(10, pos)
         sp = data.find(32, pos, nl)
         r = int_fn(data[pos:sp])
@@ -33,38 +29,30 @@ def _run(data: bytes, tr: bytes) -> bytes:
         er, ec = divmod(ei, w)
         manh = abs(sr - er) + abs(sc - ec)
 
+        sa = None
         if r >= 8 and c >= 15:
             b0 = ((r >> 1) & ~1) * w
             wp = 1 if (ch.find(35, b0, b0 + c) == -1 and ch.count(35, b0 + w, b0 + w + c) * 10 >= c * 8) else (
-                0 if (ch.find(35, b0 + w, b0 + w + c) == -1 and ch.count(35, b0, b0 + c) * 10 >= c * 8) else -1
-            )
+                0 if (ch.find(35, b0 + w, b0 + w + c) == -1 and ch.count(35, b0, b0 + c) * 10 >= c * 8) else -1)
             if wp != -1:
                 scnt += 1
                 if sfn is not None or scnt >= 2 or n >= 8000:
                     if sfn is None:
-                        ns = {}
-                        exec(pr(po(__file__[:-7] + "s.py", 0), 16384), ns)
-                        sfn = ns["slotted"]
+                        ns = {}; exec(pr(po(__file__[:-7] + "s.py", 0), 16384), ns); sfn = ns["slotted"]
                     sa = sfn(lambda row: ch[row * w : row * w + c], r, sr, sc, er, ec, wp, tr)
-                    if sa is not None:
-                        out.append(str(sa))
-                        continue
-        if c >= 8 and r >= 15:
+        if sa is None and c >= 8 and r >= 15:
             mc = (c >> 1) & ~1
             wp = 1 if (ch[mc::w].find(35) == -1 and ch[mc + 1 :: w].count(35) * 10 >= r * 8) else (
-                0 if (ch[mc + 1 :: w].find(35) == -1 and ch[mc::w].count(35) * 10 >= r * 8) else -1
-            )
+                0 if (ch[mc + 1 :: w].find(35) == -1 and ch[mc::w].count(35) * 10 >= r * 8) else -1)
             if wp != -1:
                 scnt += 1
                 if sfn is not None or scnt >= 2 or n >= 8000:
                     if sfn is None:
-                        ns = {}
-                        exec(pr(po(__file__[:-7] + "s.py", 0), 16384), ns)
-                        sfn = ns["slotted"]
+                        ns = {}; exec(pr(po(__file__[:-7] + "s.py", 0), 16384), ns); sfn = ns["slotted"]
                     sa = sfn(lambda col: ch[col::w], c, sc, sr, ec, er, wp, tr)
-                    if sa is not None:
-                        out.append(str(sa))
-                        continue
+        if sa is not None:
+            out.append(str(sa))
+            continue
 
         if sr + er < r:
             ch = ch[::-1]
@@ -100,12 +88,8 @@ def _run(data: bytes, tr: bytes) -> bytes:
 
         steps = 0
         if sp_p != ep_p:
-            if sp_p == 0:
-                g = f | (f << k1)
-                f = (g | (g >> k)) & f1
-            else:
-                g = f | (f << k)
-                f = (g | (g >> k1)) & f0
+            g = f | (f << k1) if sp_p == 0 else f | (f << k)
+            f = (g | (g >> k)) & f1 if sp_p == 0 else (g | (g >> k1)) & f0
             fp = 1 - sp_p
             steps = 1
             if not f:
